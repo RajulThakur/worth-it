@@ -6,10 +6,10 @@ import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -34,32 +34,35 @@ class MainScreenViewModelTest {
   }
 
   @Test
-  fun uiState_initiallyLoading() = runTest {
+  fun uiState_initiallyLoading() = runTest(testDispatcher) {
     val viewModel = MainScreenViewModel(FakeDataRepository(flow { }))
     assertEquals(MainScreenUiState.Loading, viewModel.uiState.first())
   }
 
   @Test
-  fun uiState_onDataLoaded_emitsSuccess() = runTest {
+  fun uiState_onDataLoaded_emitsSuccess() = runTest(testDispatcher) {
+    val upstream = MutableSharedFlow<List<String>>()
+    val viewModel = MainScreenViewModel(FakeDataRepository(upstream))
+    assertEquals(MainScreenUiState.Loading, viewModel.uiState.value)
+
+    val collectJob = backgroundScope.launch(testDispatcher) { viewModel.uiState.collect {} }
     val expected = listOf("Sample")
-    val viewModel = MainScreenViewModel(FakeDataRepository(flow { emit(expected) }))
+    upstream.emit(expected)
 
-    val states = viewModel.uiState.take(2).toList()
-
-    assertEquals(MainScreenUiState.Loading, states[0])
-    assertEquals(MainScreenUiState.Success(expected), states[1])
+    assertEquals(MainScreenUiState.Success(expected), viewModel.uiState.value)
+    collectJob.cancel()
   }
 
   @Test
-  fun uiState_onRepositoryError_emitsError() = runTest {
-    val failure = IllegalStateException("Boom")
-    val viewModel = MainScreenViewModel(FakeDataRepository(flow { throw failure }))
+  fun uiState_onRepositoryError_emitsError() = runTest(testDispatcher) {
+    val viewModel = MainScreenViewModel(FakeDataRepository(flow { throw IllegalStateException("Boom") }))
 
-    val states = viewModel.uiState.take(2).toList()
+    val collectJob = backgroundScope.launch(testDispatcher) { viewModel.uiState.collect {} }
 
-    assertEquals(MainScreenUiState.Loading, states[0])
-    assertTrue(states[1] is MainScreenUiState.Error)
-    assertEquals("Boom", (states[1] as MainScreenUiState.Error).throwable.message)
+    val state = viewModel.uiState.value
+    assertTrue(state is MainScreenUiState.Error)
+    assertEquals("Boom", (state as MainScreenUiState.Error).throwable.message)
+    collectJob.cancel()
   }
 }
 
